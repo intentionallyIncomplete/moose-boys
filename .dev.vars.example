@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local development. Never commit real values.
+
+# workers/site
+SESSION_SECRET=
+CHAT_MASTER_KEY=
+# Optional: only if email-based password recovery is enabled.
+RESEND_API_KEY=
+
+# workers/gdstream
+# Shares SESSION_SECRET with the site Worker (same value).

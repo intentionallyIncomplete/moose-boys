@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.log
+coverage/
+.DS_Store
+worker-configuration.d.ts
+# npm lockfile from the initial wrangler-only bootstrap (this repo uses pnpm)
+package-lock.json

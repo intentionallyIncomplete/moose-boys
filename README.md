@@ -1,1 +1,88 @@
-# moose-boys
+# moose-boys — watch-together site
+
+A small CyTube-style watch-together site on Cloudflare Workers + Durable Objects + D1
+(TypeScript, Svelte 5, Vite, SCSS). Live at https://badmovies.party.
+
+Binding design docs live in `../ARD-encrypted-chat.md` and `../ADR-site-architecture.md`.
+
+## Threat model (chat, copied verbatim from the ARD)
+
+**Protects against:**
+
+- Leak or theft of the database (Durable Object SQLite storage files, replicated storage, exports).
+- Any backup, export, or snapshot taken of that storage. Short retention (§5.7) bounds what such a copy can contain: live state holds at most 72 hours of messages. (D1 Time Travel — 30 days on paid, 7 days on free — applies only to D1, which this design does not use for chat.)
+- Someone obtaining a raw storage dump who does not also have the Worker Secrets.
+
+**Does NOT protect against:**
+
+- Cloudflare itself, the site operator, or anyone who can read the Worker environment/secrets.
+- A compromised Worker, a malicious deploy, or modified server code.
+- Plaintext leaking through logs, error tracking, or analytics.
+- Anyone with access to a user's device or browser (client-side plaintext is out of scope).
+
+## Layout
+
+```
+apps/web/          Svelte 5 + Vite + TS + SCSS SPA (built to apps/web/dist)
+workers/site/      site Worker: REST API, auth, RoomDO (chat + playback), D1 migrations
+workers/gdstream/  gdstream Worker: authenticated Google Drive media proxy (/gdstream/:id)
+packages/shared/   shared types, constants, validation, playback-sync math
+scripts/           operational scripts (create-admin)
+```
+
+- **Chat** lives only in the per-room `RoomDO` SQLite: AES-256-GCM ciphertext + HMAC blind index,
+  wrapped room DEK, 72h retention sweep (DO alarm) + read filter + room GC. Server-side crypto.
+- **Everything else** (users, sessions, rooms, members, bans, invites, playlist items,
+  `room_playback`) lives in D1 `moose-boys-db` and persists indefinitely; chat GC never touches it.
+
+## Commands
+
+```sh
+pnpm install
+pnpm dev:web          # Vite dev server (proxies /api, /ws, /gdstream to wrangler dev)
+pnpm dev:site         # site Worker locally (port 8787)
+pnpm typecheck
+pnpm lint
+pnpm format:check
+pnpm test             # Vitest (+ workers pool for site/gdstream, retention config)
+pnpm build:web        # builds apps/web/dist — required before site deploy/dry-run
+pnpm dry-run          # wrangler deploy --dry-run for both Workers
+pnpm deploy           # gdstream then site
+```
+
+## Local development
+
+1. `cp .dev.vars.example workers/site/.dev.vars` and fill `SESSION_SECRET` and `CHAT_MASTER_KEY`
+   with 32 random bytes each (base64 or hex), e.g. `openssl rand -hex 32`.
+2. `pnpm --filter @moose-boys/site exec wrangler d1 migrations apply moose-boys-db --local`
+3. `node scripts/create-admin.mjs <username> <password> --local`
+4. `pnpm dev:site` and `pnpm dev:web`.
+
+## Bootstrap (production)
+
+```sh
+pnpm --filter @moose-boys/site exec wrangler d1 migrations apply moose-boys-db --remote
+node scripts/create-admin.mjs <username> <password>        # first site admin (operational)
+pnpm build:web && pnpm deploy
+# then log in at /admin to create an invite code, create a room, and add playlist items
+```
+
+Secrets (set once, never committed): `SESSION_SECRET`, `CHAT_MASTER_KEY` for the site Worker;
+`SESSION_SECRET` (same value) for gdstream. Optional `RESEND_API_KEY` on the site Worker enables
+email password recovery via Resend; without it `/api/auth/forgot` still returns 202 and recovery is
+admin-assisted. `RETENTION_HOURS` defaults to 72 and must never exceed 72.
+
+## Media sources
+
+- `gd`: Google Drive file id, played via `/gdstream/<id>` (requires a site session and that the id
+  is in a playlist of a room you belong to; Range passthrough; HEAD probed with a ranged GET).
+- `file`: direct http(s) video URL, played by the client without proxying.
+- No YouTube/embeds, no uploads/attachments. Chat is text (≤2000 chars), links, and a bundled emote set.
+
+## Notes / deviations
+
+- Added one D1 table, `auth_failures`, for login throttling and auth rate limits (ADR §7.2 permits
+  "a D1 counter table").
+- `RETENTION_HOURS` reads an optional `RETENTION_HOURS` Worker var (≤72) so tests can override it
+  to seconds; production leaves it unset.
+- Admin bootstrap is a CLI script (`scripts/create-admin.mjs`), not a public route (ADR §7.3).
