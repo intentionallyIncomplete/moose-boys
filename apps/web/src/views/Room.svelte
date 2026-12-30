@@ -18,7 +18,10 @@
     type SearchResponse,
     type ServerMessage
   } from "@moose-boys/shared";
-  import { api, formatTime } from "../lib/api";
+  import type { VideoPlayerElement } from "@videojs/html/video";
+  import "@videojs/html/video/player";
+  import "@videojs/html/video/skin";
+  import { api } from "../lib/api";
   import { session } from "../lib/session.svelte";
   import ChatPanel from "../components/ChatPanel.svelte";
   import PlaylistPanel from "../components/PlaylistPanel.svelte";
@@ -39,10 +42,12 @@
   let error = $state("");
   let connected = $state(false);
 
-  let video = $state<HTMLVideoElement | null>(null);
+  // Video.js 10 player (<video-player> holds the store; <video> is the media element).
+  let playerEl = $state<VideoPlayerElement | null>(null);
+  let videoEl = $state<HTMLVideoElement | null>(null);
+
   let started = $state(false);
   let currentItemId = $state<number | null>(null);
-  let progress = $state(0);
 
   let ws: WebSocket | null = null;
   let destroyed = false;
@@ -52,6 +57,10 @@
   let syncTimer: number | null = null;
   let reconnectTimer: number | null = null;
   let lastSrcKey = "";
+  // Media events we cause programmatically (server sync) must not be sent back as commands.
+  let suppressUntil = 0;
+  // Last time this viewer controlled playback natively; lets the leader's own input win briefly.
+  let localActionAt = 0;
 
   const meId = $derived(session.user?.id ?? 0);
   const currentItem = $derived(playlist.find((p) => p.id === currentItemId) ?? null);
@@ -114,7 +123,9 @@
   function connect(): void {
     if (destroyed) return;
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const sock = new WebSocket(`${proto}//${window.location.host}/ws/rooms/${encodeURIComponent(roomId)}`);
+    const sock = new WebSocket(
+      `${proto}//${window.location.host}/ws/rooms/${encodeURIComponent(roomId)}`
+    );
     ws = sock;
     sock.onopen = () => {
       connected = true;
@@ -145,6 +156,11 @@
     if (!ws || ws.readyState !== WebSocket.OPEN) return false;
     ws.send(JSON.stringify(msg));
     return true;
+  }
+
+  function sendCommand(msg: ClientMessage): void {
+    localActionAt = performance.now();
+    send(msg);
   }
 
   function startPing(): void {
@@ -225,13 +241,10 @@
     try {
       const res = await api<HistoryResponse>(url);
       const page = res.messages.slice().reverse();
-      if (older) {
-        const existing = new Set(messages.map((m) => m.id));
-        messages = [...page.filter((m) => !existing.has(m.id)), ...messages].sort((a, b) => a.seq - b.seq);
-      } else {
-        const existing = new Set(messages.map((m) => m.id));
-        messages = [...page.filter((m) => !existing.has(m.id)), ...messages].sort((a, b) => a.seq - b.seq);
-      }
+      const existing = new Set(messages.map((m) => m.id));
+      messages = [...page.filter((m) => !existing.has(m.id)), ...messages].sort(
+        (a, b) => a.seq - b.seq
+      );
       nextCursor = res.nextCursor;
       hasMore = res.nextCursor !== null;
     } catch (err) {
@@ -271,6 +284,21 @@
 
   /* ------------------------------------ playback ---------------------------------- */
 
+  function playerStore() {
+    return playerEl?.store ?? null;
+  }
+
+  /** True while a media event is the echo of something we did to follow the server. */
+  function isSuppressed(): boolean {
+    return performance.now() < suppressUntil;
+  }
+
+  /** Run a programmatic media change without it being treated as a user command. */
+  function programmatic(fn: () => void): void {
+    suppressUntil = performance.now() + 300;
+    fn();
+  }
+
   function setPlayback(pb: PlaybackState): void {
     playback = {
       seq: pb.seq,
@@ -283,7 +311,7 @@
     if (pb.currentItemId !== currentItemId) {
       currentItemId = pb.currentItemId;
     } else {
-      applyImmediately();
+      applyServerState();
     }
   }
 
@@ -296,94 +324,136 @@
     return targetPosition(playback.position, playback.updatedAt, playback.playing, serverNowEst());
   }
 
-  function applyImmediately(): void {
-    const v = video;
+  /** Apply a new server playback state to the Video.js player. */
+  function applyServerState(): void {
+    const v = videoEl;
+    const store = playerStore();
     const pb = playback;
-    if (!v || !pb) return;
-    if (v.readyState < 1) return;
+    if (!v || !store || !pb || v.readyState < 1) return;
+    if (pb.currentItemId === null || pb.currentItemId !== currentItemId) return;
+    const tgt = target();
+    const pendingLocal = canControl && performance.now() - localActionAt < 1200;
+    programmatic(() => {
+      if (!pb.playing) {
+        if (!v.paused) store.pause();
+        if (Math.abs(v.currentTime - tgt) > 0.5) void store.seek(Math.max(0, tgt));
+      } else if (started && !pendingLocal) {
+        if (v.paused) void store.play().catch(() => undefined);
+        if (Math.abs(v.currentTime - tgt) > 1.5) void store.seek(Math.max(0, tgt));
+      }
+    });
+  }
+
+  /** Drift correction: followers are continuously nudged toward the server timeline. */
+  function syncTick(): void {
+    const v = videoEl;
+    const store = playerStore();
+    const pb = playback;
+    if (!v || !store || !pb || !started || v.readyState < 1) return;
+    if (pb.currentItemId === null || pb.currentItemId !== currentItemId) return;
+    const pendingLocal = canControl && performance.now() - localActionAt < 1500;
+    const tgt = target();
     if (!pb.playing) {
-      if (!v.paused) v.pause();
-      const tgt = target();
-      if (Math.abs(v.currentTime - tgt) > 0.5) v.currentTime = Math.max(0, tgt);
-    } else if (started) {
-      void v.play().catch(() => undefined);
+      if (pendingLocal) return;
+      programmatic(() => {
+        if (!v.paused) store.pause();
+        if (Math.abs(v.currentTime - tgt) > 0.5) void store.seek(Math.max(0, tgt));
+      });
+      return;
+    }
+    if (v.paused) {
+      if (pendingLocal) return;
+      programmatic(() => {
+        void store.play().catch(() => undefined);
+      });
+    }
+    const action = driftAction(v.currentTime, tgt);
+    if (action.kind === "seek") {
+      programmatic(() => {
+        v.currentTime = Math.max(0, action.to);
+        v.playbackRate = 1;
+      });
+    } else if (action.kind === "nudge") {
+      if (Math.abs(v.playbackRate - action.rate) > 0.001) {
+        programmatic(() => {
+          v.playbackRate = action.rate;
+        });
+      }
     }
   }
 
-  function syncTick(): void {
-    const v = video;
-    const pb = playback;
-    if (!v || !pb || !started || v.readyState < 1) return;
-    if (pb.currentItemId === null || pb.currentItemId !== currentItemId) return;
-    const tgt = target();
-    if (!pb.playing) {
-      if (!v.paused) v.pause();
-      if (Math.abs(v.currentTime - tgt) > 0.5) v.currentTime = Math.max(0, tgt);
-      return;
+  /* ------------------------- native player events = user intent ------------------------ */
+
+  function onVideoPlay(): void {
+    started = true;
+    if (!canControl || isSuppressed()) return;
+    sendCommand({ type: "play", position: videoEl?.currentTime ?? 0 });
+  }
+
+  function onVideoPause(): void {
+    const v = videoEl;
+    if (!v || !canControl || isSuppressed() || v.ended) return;
+    sendCommand({ type: "pause", position: v.currentTime });
+  }
+
+  function onVideoSeeked(): void {
+    const v = videoEl;
+    if (!v || !canControl || isSuppressed()) return;
+    sendCommand({ type: "seek", position: v.currentTime });
+  }
+
+  function onRateChange(): void {
+    const v = videoEl;
+    const store = playerStore();
+    if (!v || !store || isSuppressed()) return;
+    // Playback speed stays 1x so the room timeline cannot drift apart; the speed menu reverts.
+    if (Math.abs(v.playbackRate - 1) > 0.001) {
+      programmatic(() => store.setPlaybackRate(1));
     }
-    if (v.paused) void v.play().catch(() => undefined);
-    const action = driftAction(v.currentTime, tgt);
-    if (action.kind === "seek") {
-      v.currentTime = Math.max(0, action.to);
-      v.playbackRate = 1;
-    } else if (action.kind === "nudge") {
-      if (v.playbackRate !== action.rate) v.playbackRate = action.rate;
-    }
-    progress = v.currentTime;
   }
 
   function startWatching(): void {
     started = true;
-    const v = video;
-    if (!v) return;
-    if (backplaySafe()) {
+    const v = videoEl;
+    const store = playerStore();
+    if (!v || !store) return;
+    if (v.readyState >= 1) {
       const tgt = target();
-      if (Number.isFinite(tgt)) v.currentTime = Math.max(0, tgt);
-      if (playback?.playing) void v.play().catch(() => undefined);
+      programmatic(() => {
+        if (Number.isFinite(tgt)) void store.seek(Math.max(0, tgt));
+        if (playback?.playing) void store.play().catch(() => undefined);
+      });
     }
   }
 
-  function backplaySafe(): boolean {
-    return !!video && video.readyState >= 1;
-  }
-
   function onLoadedMetadata(): void {
-    const v = video;
-    if (!v || !playback) return;
-    if (started && playback.playing) {
+    const v = videoEl;
+    const store = playerStore();
+    const pb = playback;
+    if (!v || !store || !pb) return;
+    if (pb.playing && started) {
       const tgt = target();
-      if (Number.isFinite(tgt)) v.currentTime = Math.max(0, tgt);
-      void v.play().catch(() => undefined);
+      programmatic(() => {
+        if (Number.isFinite(tgt) && Math.abs(v.currentTime - tgt) > 0.5) {
+          void store.seek(Math.max(0, tgt));
+        }
+        void store.play().catch(() => undefined);
+      });
     }
   }
 
   function onEnded(): void {
     if (isLeader && currentItemId !== null && playback?.currentItemId === currentItemId) {
-      send({ type: "ended", itemId: currentItemId });
+      sendCommand({ type: "ended", itemId: currentItemId });
     }
-  }
-
-  function togglePlay(): void {
-    if (!playback || !canControl) return;
-    const pos = video?.currentTime;
-    if (playback.playing) {
-      send({ type: "pause", position: typeof pos === "number" ? pos : undefined });
-    } else {
-      send({ type: "play", position: typeof pos === "number" ? pos : undefined });
-    }
-  }
-
-  function seekTo(value: number): void {
-    if (!canControl || !Number.isFinite(value)) return;
-    send({ type: "seek", position: Math.max(0, value) });
   }
 
   function nextItem(): void {
-    if (canControl) send({ type: "next" });
+    if (canControl) sendCommand({ type: "next" });
   }
 
   function setLeader(userId: number): void {
-    if (isMod) send({ type: "set_leader", userId });
+    if (isMod) sendCommand({ type: "set_leader", userId });
   }
 
   function playItem(item: PlaylistItem): void {
@@ -398,8 +468,9 @@
     playlist = next;
   }
 
+  // Source changes: point the Video.js media element at the current playlist item.
   $effect(() => {
-    const v = video;
+    const v = videoEl;
     const item = currentItem;
     if (!v) return;
     const key = item ? String(item.id) : "";
@@ -412,6 +483,13 @@
     }
     v.src = item.kind === "gd" ? `/gdstream/${encodeURIComponent(item.source)}` : item.source;
     v.load();
+  });
+
+  // Only the leader / mods get the player's native controls.
+  $effect(() => {
+    const store = playerStore();
+    if (!store) return;
+    store.setControls(canControl);
   });
 
   /* ------------------------------ membership actions ------------------------------ */
@@ -468,41 +546,48 @@
             {connected ? "connected" : "reconnecting…"}
           </span>
         </div>
-        <div class="player-wrap">
-          <video bind:this={video} playsinline preload="metadata" onloadedmetadata={onLoadedMetadata} onended={onEnded} ontimeupdate={() => { progress = video?.currentTime ?? 0; }}></video>
+        <div class="player-shell">
+          <video-player bind:this={playerEl}>
+            <video-skin>
+              <video
+                bind:this={videoEl}
+                playsinline
+                preload="metadata"
+                onloadedmetadata={onLoadedMetadata}
+                onplay={onVideoPlay}
+                onpause={onVideoPause}
+                onseeked={onVideoSeeked}
+                onended={onEnded}
+                onratechange={onRateChange}
+              ></video>
+            </video-skin>
+          </video-player>
           {#if !currentItem}
-            <div class="empty">
+            <div class="player-overlay">
               {playlist.length === 0
                 ? "Playlist is empty — add an item below."
                 : "Nothing playing yet — click an item in the playlist below to start."}
             </div>
-          {:else if !started}
-            <div class="gate">
+          {:else if playback?.playing && !started}
+            <div class="player-overlay">
               <button onclick={startWatching}>▶ Click to start watching</button>
             </div>
           {/if}
         </div>
         <div class="player-controls">
           {#if canControl}
-            <button class="ghost small" onclick={togglePlay}>{playback?.playing ? "Pause" : "Play"}</button>
-            <button class="ghost small" onclick={nextItem}>Next ⏭</button>
+            <button class="ghost small" onclick={nextItem}>Next item ⏭</button>
+            <span class="tag">{isLeader ? "you are the leader" : "moderator controls"}</span>
           {:else}
-            <span class="tag">{playback?.playing ? "Playing" : "Paused"} (leader controls)</span>
+            <span class="tag">
+              {playback?.playing ? "Playing" : "Paused"} — leader/mods control playback
+            </span>
           {/if}
-          <span class="time">{formatTime(progress)}</span>
-          <input
-            type="range"
-            min="0"
-            max={Math.max(1, video?.duration ?? 1)}
-            step="0.5"
-            value={progress}
-            disabled={!canControl || !currentItem}
-            oninput={(e) => { progress = Number(e.currentTarget.value); }}
-            onchange={(e) => seekTo(Number(e.currentTarget.value))}
-            style="flex:1;"
-          />
-          <span class="time">{formatTime(currentItem?.durationS ?? video?.duration ?? 0)}</span>
-          <span class="tag">leader: {members.find((m) => m.userId === playback?.leaderUserId)?.displayName ?? "—"}</span>
+          <span class="spacer"></span>
+          <span class="tag"
+            >leader: {members.find((m) => m.userId === playback?.leaderUserId)?.displayName ??
+              "—"}</span
+          >
           {#if isMod}
             <select
               title="Set leader"
@@ -544,13 +629,18 @@
         onSearch={searchMessages}
       />
       <div class="panel">
-        <div class="panel-title">Members <span class="tag">{members.length}</span> <span class="tag">{presence.length} online</span></div>
+        <div class="panel-title">
+          Members <span class="tag">{members.length}</span>
+          <span class="tag">{presence.length} online</span>
+        </div>
         <div class="roster" style="flex-direction:column;">
           {#each members as m (m.userId)}
             <div style="display:flex; align-items:center; gap:6px;">
               <span class="who" style="color:var(--text);">{m.displayName}</span>
               <span class="tag {m.role}">{m.role}</span>
-              {#if presence.some((p) => p.userId === m.userId)}<span style="color:var(--accent);">●</span>{/if}
+              {#if presence.some((p) => p.userId === m.userId)}<span style="color:var(--accent);"
+                  >●</span
+                >{/if}
               <span style="flex:1;"></span>
               {#if myRole === "owner" && m.role !== "owner"}
                 <select

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@moose-boys/shared": "workspace:*",
+    "@videojs/html": "10.10.0",
     "svelte": "^5.0.0"
   },
   "devDependencies": {

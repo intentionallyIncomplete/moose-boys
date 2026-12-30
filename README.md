@@ -79,6 +79,23 @@ admin-assisted. `RETENTION_HOURS` defaults to 72 and must never exceed 72.
 - `file`: direct http(s) video URL, played by the client without proxying.
 - No YouTube/embeds, no uploads/attachments. Chat is text (≤2000 chars), links, and a bundled emote set.
 
+## Player
+
+- **Video.js 10** (`@videojs/html`: `<video-player>` / `<video-skin>` / native `<video>`), default packaged
+  skin — its own native controls, keyboard shortcuts (`Space`, `m`, `f`, `c`, `i`, arrows, `0–9`), volume,
+  captions/subtitles support, quality/audio-track menus, PiP, fullscreen, settings. No custom control bar
+  or skin overrides; only the container is sized.
+- **Server stays authoritative:** the RoomDO owns playback state. For the leader/mods, native player
+  actions (`play`/`pause`/`seek`/`ended`) are forwarded as room commands and the resulting broadcast is
+  the truth; followers have the player's controls disabled (`store.setControls(false)`) and are kept on
+  the server timeline by the sync loop (seek > 1.5s, playback-rate nudge 0.95–1.05×). Playback speed is
+  locked at 1× (a per-viewer speed would desync the shared timeline), so the skin's speed menu reverts.
+- **No volume-boost / equalizer plugin exists** for Video.js 10 (or 8): npm has no such plugins, and the
+  classic `videojs-*` plugin API is incompatible with v10's custom-element architecture. Nothing custom
+  was added for EQ/boost. Video.js 10 extensions available are `@videojs/google-cast` (loads a gstatic
+  script — conflicts with the offline/no-CDN policy), `@videojs/mux-data`, and `@videojs/google-analytics`.
+- CSP includes the `blob:` sources Video.js recommends (`media-src`, `img-src`, `worker-src`).
+
 ## Notes / deviations
 
 - Added one D1 table, `auth_failures`, for login throttling and auth rate limits (ADR §7.2 permits

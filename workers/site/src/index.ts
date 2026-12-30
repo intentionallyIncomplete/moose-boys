@@ -18,7 +18,19 @@ export default {
 
     try {
       if (path.startsWith("/ws/")) return await handleWebSocket(request, env, url);
-      if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
+      if (!path.startsWith("/api/")) {
+        const asset = await env.ASSETS.fetch(request);
+        // Hashed /assets/* URLs must never fall back to the SPA HTML: a missing old asset
+        // returning index.html (200, immutable-cached by /assets/*) poisons browser caches
+        // and breaks styling after a deploy. Answer with a real, uncacheable 404 instead.
+        if (
+          path.startsWith("/assets/") &&
+          (asset.headers.get("content-type") ?? "").startsWith("text/html")
+        ) {
+          return textError(404, "Not found.");
+        }
+        return asset;
+      }
 
       const configError = checkSecrets(env);
       if (configError) return textError(500, configError);
