@@ -471,7 +471,11 @@
         <div class="player-wrap">
           <video bind:this={video} playsinline preload="metadata" onloadedmetadata={onLoadedMetadata} onended={onEnded} ontimeupdate={() => { progress = video?.currentTime ?? 0; }}></video>
           {#if !currentItem}
-            <div class="empty">Playlist is empty — add an item below.</div>
+            <div class="empty">
+              {playlist.length === 0
+                ? "Playlist is empty — add an item below."
+                : "Nothing playing yet — click an item in the playlist below to start."}
+            </div>
           {:else if !started}
             <div class="gate">
               <button onclick={startWatching}>▶ Click to start watching</button>

@@ -1,6 +1,6 @@
 import {
   PLAYLIST_TITLE_MAX_CHARS,
-  isValidDriveId,
+  extractDriveId,
   isValidHttpUrl,
   isValidRoomId,
   type PlaylistItem,
@@ -415,9 +415,11 @@ async function addPlaylistItem(
   const body = await readJson<{ kind?: string; source?: string; title?: string }>(request);
   const kind = body?.kind;
   if (kind !== "gd" && kind !== "file") return json({ error: "kind must be 'gd' or 'file'." }, 400);
-  const source = typeof body?.source === "string" ? body.source.trim() : "";
-  if (kind === "gd" && !isValidDriveId(source)) {
-    return json({ error: "Invalid Drive file id." }, 400);
+  const rawSource = typeof body?.source === "string" ? body.source.trim() : "";
+  // Accept a raw Drive id or a full Drive share link for `gd`.
+  const source = kind === "gd" ? (extractDriveId(rawSource) ?? "") : rawSource;
+  if (kind === "gd" && !source) {
+    return json({ error: "Invalid Drive file id or link." }, 400);
   }
   if (kind === "file" && !isValidHttpUrl(source)) {
     return json({ error: "Only http(s) video URLs are allowed." }, 400);

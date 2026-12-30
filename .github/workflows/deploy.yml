@@ -13,6 +13,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Fetch the branch ref rather than the raw commit sha (fetching a bare sha by
+          # refspec fails with "couldn't find remote ref <sha>" on this repo).
+          ref: ${{ github.ref }}
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

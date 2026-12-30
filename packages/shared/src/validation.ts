@@ -66,6 +66,31 @@ export function isValidDriveId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && DRIVE_ID_RE.test(value);
 }
 
+/**
+ * Accept a raw Drive file id or a Drive share link
+ * (https://drive.google.com/file/d/<id>/view, /open?id=<id>, /uc?id=<id>…)
+ * and return the file id, or null if it is not a recognisable Drive source.
+ */
+export function extractDriveId(input: unknown): string | null {
+  if (typeof input !== "string") return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  if (DRIVE_ID_RE.test(trimmed) && trimmed.length >= 10) return trimmed;
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  if (!/(^|\.)(drive|docs)\.google\.com$/i.test(url.hostname)) return null;
+  const pathMatch = /\/file\/d\/([a-zA-Z0-9_-]+)/.exec(url.pathname);
+  if (pathMatch?.[1]) return pathMatch[1];
+  const idParam = url.searchParams.get("id");
+  if (idParam && DRIVE_ID_RE.test(idParam) && idParam.length >= 10) return idParam;
+  return null;
+}
+
 export function isValidEmail(value: unknown): value is string {
   return typeof value === "string" && value.length <= 254 && EMAIL_RE.test(value);
 }

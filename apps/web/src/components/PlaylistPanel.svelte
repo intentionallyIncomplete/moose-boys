@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PlaylistItem } from "@moose-boys/shared";
+  import { extractDriveId, type PlaylistItem } from "@moose-boys/shared";
   import { api, formatTime } from "../lib/api";
 
   let {
@@ -24,18 +24,20 @@
     onUpdate: (playlist: PlaylistItem[]) => void;
   } = $props();
 
-  let kind = $state<"gd" | "file">("gd");
   let source = $state("");
   let title = $state("");
   let error = $state("");
   let busy = $state(false);
+
+  // One input for both kinds: a Drive link/id is `gd`, anything else is treated as a direct URL.
+  const detectedKind = $derived(extractDriveId(source) ? "gd" : "file");
 
   async function add(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     error = "";
     busy = true;
     try {
-      const body: Record<string, string> = { kind, source: source.trim() };
+      const body: Record<string, string> = { kind: detectedKind, source: source.trim() };
       if (title.trim()) body.title = title.trim();
       const res = await api<{ playlist: PlaylistItem[] }>(
         `/api/rooms/${encodeURIComponent(roomId)}/playlist`,
@@ -84,11 +86,24 @@
   }
 </script>
 
-<div class="panel" style="flex:1; min-height:0;">
+<div class="panel" style="flex: 1 1 0; min-height: 190px;">
   <div class="panel-title">Playlist <span class="tag">{playlist.length}</span></div>
+  <form class="form-row" onsubmit={add} style="border-top: none; border-bottom: 1px solid var(--border);">
+    <input
+      placeholder="Paste a Google Drive link or a direct video URL (.mp4)"
+      bind:value={source}
+      required
+      style="flex: 1; min-width: 180px;"
+      aria-label="Playlist item link"
+    />
+    <span class="tag" title="Detected from the link">{detectedKind === "gd" ? "Drive" : "Direct URL"}</span>
+    <input placeholder="Title (optional)" bind:value={title} style="max-width: 140px;" />
+    <button class="small" type="submit" disabled={busy}>{busy ? "Adding…" : "+ Add"}</button>
+  </form>
+  {#if error}<div class="search-results error">{error}</div>{/if}
   <div class="playlist-list">
     {#if playlist.length === 0}
-      <div class="roster">Playlist is empty. Add a Google Drive file or a direct video URL.</div>
+      <div class="roster">Playlist is empty. Paste a Google Drive share link or a direct video URL above.</div>
     {/if}
     {#each playlist as item, i (item.id)}
       <div class="playlist-item {item.id === currentId ? 'current' : ''}">
@@ -107,14 +122,4 @@
       </div>
     {/each}
   </div>
-  <form class="form-row" onsubmit={add}>
-    <select bind:value={kind}>
-      <option value="gd">Drive id</option>
-      <option value="file">Direct URL</option>
-    </select>
-    <input placeholder={kind === "gd" ? "Drive file id" : "https://…video.mp4"} bind:value={source} required style="flex:1;" />
-    <input placeholder="Title (optional)" bind:value={title} />
-    <button class="small" type="submit" disabled={busy}>Add</button>
-  </form>
-  {#if error}<div class="search-results error">{error}</div>{/if}
 </div>

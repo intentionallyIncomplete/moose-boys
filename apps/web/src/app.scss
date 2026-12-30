@@ -176,10 +176,16 @@ textarea {
   padding: 14px;
   height: calc(100vh - 52px);
   min-height: 520px;
+  overflow: hidden;
+
+  > div {
+    min-height: 0;
+  }
 
   @media (max-width: 900px) {
     grid-template-columns: 1fr;
     height: auto;
+    overflow: visible;
   }
 }
 
@@ -226,11 +232,15 @@ textarea {
   background: #000;
   aspect-ratio: 16 / 9;
   width: 100%;
+  /* Never let the 16:9 player push the playlist/add bar below the fold:
+     leave ~300px of viewport for the topbar, controls and the add bar. */
+  max-height: clamp(150px, calc(100vh - 300px), 60vh);
 
   video {
     width: 100%;
     height: 100%;
     display: block;
+    object-fit: contain;
   }
 
   .gate {
