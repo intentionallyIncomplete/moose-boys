@@ -83,6 +83,10 @@ admin-assisted. `RETENTION_HOURS` defaults to 72 and must never exceed 72.
 
 - Added one D1 table, `auth_failures`, for login throttling and auth rate limits (ADR §7.2 permits
   "a D1 counter table").
+- **PBKDF2:** Workers WebCrypto rejects PBKDF2 iteration counts above 100,000
+  ("iteration counts above 100000 are not supported"), so the ADR's 600,000-iteration PBKDF2-HMAC-SHA256
+  is implemented as six chained 100,000-iteration passes (`password_iters` is still recorded as 600000).
+  `scripts/create-admin.mjs` uses the same scheme. Approved by the owner.
 - `RETENTION_HOURS` reads an optional `RETENTION_HOURS` Worker var (≤72) so tests can override it
   to seconds; production leaves it unset.
 - Admin bootstrap is a CLI script (`scripts/create-admin.mjs`), not a public route (ADR §7.3).
