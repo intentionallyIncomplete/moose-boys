@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "moose-boys",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-29",
+  "assets": {
+    "directory": "../../apps/web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "moose-boys-db",
+      "database_id": "a86767fa-40c9-469b-a767-f2b3a5862f72",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "ROOM_DO", "class_name": "RoomDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDO"] }],
+  "vars": {
+    "SITE_ORIGIN": "https://badmovies.party"
+  },
+  "secrets": {
+    "required": ["SESSION_SECRET", "CHAT_MASTER_KEY"]
+  },
+  "observability": { "enabled": true }
+}

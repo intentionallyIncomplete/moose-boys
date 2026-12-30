@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "moose-boys-gdstream",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-29",
+  "routes": [{ "pattern": "badmovies.party/gdstream/*", "zone_name": "badmovies.party" }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "moose-boys-db",
+      "database_id": "a86767fa-40c9-469b-a767-f2b3a5862f72"
+    }
+  ],
+  "vars": {
+    "SITE_ORIGIN": "https://badmovies.party"
+  },
+  "secrets": {
+    "required": ["SESSION_SECRET"]
+  },
+  "observability": { "enabled": true }
+}
