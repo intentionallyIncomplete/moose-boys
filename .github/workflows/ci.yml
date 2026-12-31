@@ -11,7 +11,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
+          # On pull_request the default is the PR merge ref; don't pin ref: github.ref here,
+          # the merge ref disappears once the PR is merged/closed and checkout then fails.
+          fetch-depth: 1
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
