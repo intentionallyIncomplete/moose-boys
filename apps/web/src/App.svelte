@@ -11,13 +11,17 @@
   import Profile from "./views/Profile.svelte";
   import RoomView from "./views/Room.svelte";
   import ShortcutsDialog from "./components/ShortcutsDialog.svelte";
+  import { theme, applyTheme } from "./lib/theme.svelte";
+  import { THEMES, type ThemeId } from "./lib/themes";
 
   let shortcutsDialog = $state<HTMLDialogElement | null>(null);
 
   onMount(() => {
     void loadMe();
     const onKeydown = (event: KeyboardEvent): void => {
-      if (event.code !== "Backslash" || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.code !== "Slash" || !(event.ctrlKey || event.metaKey) || event.altKey || event.repeat) {
+        return;
+      }
       if (!session.user) return;
       const dialog = shortcutsDialog;
       if (!dialog) return;
@@ -58,10 +62,20 @@
     <a href="/profile" onclick={(e) => { e.preventDefault(); navigate("/profile"); }}>Profile</a>
     <span class="spacer"></span>
     <span class="who">{session.user.displayName}</span>
+    <select
+      aria-label="Theme"
+      title="Theme"
+      value={theme.id}
+      onchange={(event) => applyTheme(event.currentTarget.value as ThemeId)}
+    >
+      {#each THEMES as option (option.id)}
+        <option value={option.id}>{option.label}</option>
+      {/each}
+    </select>
     <button
       type="button"
       class="ghost small"
-      title="Keyboard shortcuts (Ctrl + \\)"
+      title="Keyboard shortcuts (Ctrl + /)"
       onclick={() => shortcutsDialog?.showModal()}
     >
       Shortcuts

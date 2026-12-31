@@ -19,7 +19,7 @@
       id: "site",
       title: "Site",
       items: [
-        { combos: ["Ctrl + \\"], label: "Show or hide this sheet" },
+        { combos: ["Ctrl + /"], label: "Show or hide this sheet" },
         { combos: ["Esc"], label: "Close this sheet" },
         { combos: ["Enter"], label: "Send a chat message (in the chat box)" }
       ]
