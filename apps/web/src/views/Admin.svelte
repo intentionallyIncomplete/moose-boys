@@ -12,6 +12,26 @@
   let newRoomName = $state("");
   let banUserId = $state("");
   let deleteRoomId = $state("");
+  let resetUserId = $state("");
+  let resetUrl = $state("");
+  let resetExpires = $state(0);
+
+  async function createResetLink(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    error = "";
+    notice = "";
+    resetUrl = "";
+    try {
+      const res = await api<{ url: string; expiresAt: number }>(
+        `/api/admin/users/${encodeURIComponent(resetUserId.trim())}/reset-link`,
+        { method: "POST" }
+      );
+      resetUrl = res.url;
+      resetExpires = res.expiresAt;
+    } catch (err) {
+      error = err instanceof Error ? err.message : "Could not create reset link.";
+    }
+  }
 
   async function createInvite(event: SubmitEvent): Promise<void> {
     event.preventDefault();
@@ -134,6 +154,23 @@
       <button type="submit" class="danger">Ban</button>
       <button type="button" class="ghost" onclick={unban}>Unban</button>
     </form>
+  </div>
+
+  <div class="card" style="max-width: 520px; margin-top: 16px;">
+    <h3 style="margin-top: 0;">Password reset link</h3>
+    <p class="notice" style="margin-top: 0;">
+      One-time link for a user who lost their password (works without email delivery).
+    </p>
+    <form onsubmit={createResetLink} style="display:flex; gap:8px; align-items:center;">
+      <input placeholder="user id" bind:value={resetUserId} required style="flex:1;" />
+      <button type="submit">Create link</button>
+    </form>
+    {#if resetUrl}
+      <p style="margin-top: 12px;">
+        Link (shown once, expires {new Date(resetExpires).toLocaleTimeString()}):
+        <a href={resetUrl} style="user-select: all; word-break: break-all;">{resetUrl}</a>
+      </p>
+    {/if}
   </div>
 
   <div class="card" style="max-width: 520px; margin-top: 16px;">

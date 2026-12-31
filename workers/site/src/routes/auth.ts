@@ -10,9 +10,10 @@ import {
   isValidUsername,
   type LoginResponse,
   type MeResponse,
+  type Profile,
   type Room
 } from "@moose-boys/shared";
-import type { DbUser, Env } from "../env";
+import type { DbUser, Env, RequestUser } from "../env";
 import { hashPassword, verifyPassword } from "../crypto/password";
 import { randomToken, hmacSha256Hex } from "../crypto/encoding";
 import { json, readJson, clientIp } from "../http";
@@ -87,9 +88,133 @@ export async function handleAuth(
   if (path === "/api/auth/login" && method === "POST") return handleLogin(request, env);
   if (path === "/api/auth/logout" && method === "POST") return handleLogout(request, env);
   if (path === "/api/auth/me" && method === "GET") return handleMe(request, env);
+  if (path === "/api/auth/profile" && method === "GET") return handleGetProfile(request, env);
+  if (path === "/api/auth/profile" && method === "PATCH") return handlePatchProfile(request, env);
+  if (path === "/api/auth/password" && method === "POST") return handleChangePassword(request, env);
   if (path === "/api/auth/forgot" && method === "POST") return handleForgot(request, env);
   if (path === "/api/auth/reset" && method === "POST") return handleReset(request, env);
   return null;
+}
+
+function profileOf(user: RequestUser): Profile {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    email: user.email,
+    createdAt: user.createdAt
+  };
+}
+
+async function handleGetProfile(request: Request, env: Env): Promise<Response> {
+  const auth = await getAuth(request, env);
+  if (!auth) return json({ error: "Not authenticated." }, 401);
+  return json(profileOf(auth.user));
+}
+
+async function handlePatchProfile(request: Request, env: Env): Promise<Response> {
+  const auth = await getAuth(request, env);
+  if (!auth) return json({ error: "Not authenticated." }, 401);
+  const body = await readJson<{ displayName?: unknown; email?: unknown }>(request);
+  if (!body) return json({ error: "Invalid request body." }, 400);
+
+  const updates: string[] = [];
+  const values: unknown[] = [];
+
+  if (body.displayName !== undefined) {
+    if (typeof body.displayName !== "string")
+      return json({ error: "Display name must be text." }, 400);
+    const displayName = body.displayName.trim();
+    if (displayName.length < 1 || displayName.length > 40) {
+      return json({ error: "Display name must be 1–40 characters." }, 400);
+    }
+    if (
+      [...displayName].some((ch) => {
+        const code = ch.codePointAt(0) ?? 0;
+        return code < 0x20 || code === 0x7f;
+      })
+    ) {
+      return json({ error: "Display name contains invalid characters." }, 400);
+    }
+    updates.push("display_name = ?");
+    values.push(displayName);
+  }
+
+  if (body.email !== undefined) {
+    if (body.email === null || body.email === "") {
+      // Clearing is allowed; no email means admin-assisted recovery only.
+      if (auth.user.email !== null) {
+        updates.push("email = NULL", "email_verified = 0");
+      }
+    } else {
+      if (!isValidEmail(body.email)) return json({ error: "Invalid email address." }, 400);
+      const email = body.email.trim().toLowerCase();
+      const taken = await env.DB.prepare(
+        "SELECT id FROM users WHERE email = ? COLLATE NOCASE AND id <> ?"
+      )
+        .bind(email, auth.user.id)
+        .first();
+      if (taken) return json({ error: "That email is already in use." }, 409);
+      if (email !== auth.user.email) {
+        updates.push("email = ?", "email_verified = 0");
+        values.push(email);
+      }
+    }
+  }
+
+  if (updates.length === 0) {
+    return json({ error: "Nothing to update." }, 400);
+  }
+  values.push(auth.user.id);
+  await env.DB.prepare(`UPDATE users SET ${updates.join(", ")} WHERE id = ?`)
+    .bind(...values)
+    .run();
+  const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
+    .bind(auth.user.id)
+    .first<DbUser>();
+  return json(profileOf(toRequestUser(row!)));
+}
+
+async function handleChangePassword(request: Request, env: Env): Promise<Response> {
+  const auth = await getAuth(request, env);
+  if (!auth) return json({ error: "Not authenticated." }, 401);
+  if (!(await underRateLimit(env, request, "password"))) {
+    return json({ error: "Too many requests. Try again shortly." }, 429);
+  }
+  await recordRateHit(env, request, "password");
+  const body = await readJson<{ currentPassword?: unknown; newPassword?: unknown }>(request);
+  if (!body || typeof body.currentPassword !== "string" || typeof body.newPassword !== "string") {
+    return json({ error: "Current and new password are required." }, 400);
+  }
+  const row = await env.DB.prepare("SELECT * FROM users WHERE id = ?")
+    .bind(auth.user.id)
+    .first<DbUser>();
+  if (!row) return json({ error: "Not authenticated." }, 401);
+  const ok = await verifyPassword(
+    body.currentPassword,
+    row.password_hash,
+    row.password_salt,
+    row.password_iters
+  );
+  if (!ok) return json({ error: "Current password is incorrect." }, 401);
+  if (body.newPassword === body.currentPassword) {
+    return json({ error: "New password must be different from the current one." }, 400);
+  }
+  const check = checkPassword(body.newPassword, row.username);
+  if (!check.ok) return json({ error: check.reason }, 400);
+
+  const pw = await hashPassword(body.newPassword);
+  await env.DB.prepare(
+    "UPDATE users SET password_hash = ?, password_salt = ?, password_iters = ? WHERE id = ?"
+  )
+    .bind(pw.hash, pw.salt, pw.iterations, row.id)
+    .run();
+  // Sign out every other session; keep the one making this change.
+  await env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND jti <> ?")
+    .bind(row.id, auth.jti)
+    .run();
+  return json({ ok: true });
 }
 
 async function handleRegister(request: Request, env: Env): Promise<Response> {

@@ -69,6 +69,16 @@ export interface SessionUser {
   role: UserRole;
 }
 
+/** Account profile shown on /profile (the user's own record). */
+export interface Profile {
+  id: number;
+  username: string;
+  displayName: string;
+  role: UserRole;
+  email: string | null;
+  createdAt: number;
+}
+
 export interface SessionClaims {
   sub: number;
   username: string;

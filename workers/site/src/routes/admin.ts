@@ -1,7 +1,7 @@
-import { INVITE_CODE_BYTES } from "@moose-boys/shared";
+import { INVITE_CODE_BYTES, RESET_TOKEN_BYTES, RESET_TOKEN_TTL_MS } from "@moose-boys/shared";
 import type { Env, RequestUser } from "../env";
 import { callRoom } from "../db";
-import { getAuth, hashInviteCode } from "../auth/session";
+import { getAuth, hashInviteCode, hashResetToken } from "../auth/session";
 import { randomToken } from "../crypto/encoding";
 import { json, readJson } from "../http";
 
@@ -26,6 +26,9 @@ export async function handleAdmin(
       ? banGlobalUser(request, env, user, targetId)
       : unbanGlobalUser(env, user, targetId);
   }
+
+  const resetMatch = /^\/api\/admin\/users\/(\d+)\/reset-link$/.exec(path);
+  if (resetMatch && method === "POST") return createResetLink(env, Number(resetMatch[1]));
 
   const roomMatch = /^\/api\/admin\/rooms\/([^/]+)$/.exec(path);
   if (roomMatch && method === "DELETE")
@@ -66,6 +69,27 @@ async function createInvite(request: Request, env: Env, user: RequestUser): Prom
     .run();
   // The plaintext code is returned exactly once and stored only as a SHA-256 hash.
   return json({ code, maxUses, expiresAt, roomId }, 201);
+}
+
+/**
+ * Admin-assisted recovery: issue a one-time /reset?token=… link for a user and return it once.
+ * Works without email delivery; the plaintext token is never stored (SHA-256 hash only).
+ */
+async function createResetLink(env: Env, targetId: number): Promise<Response> {
+  const target = await env.DB.prepare("SELECT id FROM users WHERE id = ?").bind(targetId).first();
+  if (!target) return json({ error: "User not found." }, 404);
+  const now = Date.now();
+  const token = randomToken(RESET_TOKEN_BYTES);
+  const expiresAt = now + RESET_TOKEN_TTL_MS;
+  await env.DB.prepare(
+    "INSERT INTO password_resets (token_hash, user_id, created_at, expires_at, used_at) VALUES (?, ?, ?, ?, NULL)"
+  )
+    .bind(await hashResetToken(token), targetId, now, expiresAt)
+    .run();
+  return json({
+    url: `${env.SITE_ORIGIN}/reset?token=${encodeURIComponent(token)}`,
+    expiresAt
+  });
 }
 
 async function banGlobalUser(
