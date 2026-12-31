@@ -451,14 +451,12 @@ async function sendResetEmail(env: Env, email: string, token: string): Promise<v
         subject,
         text
       });
-      // Log the delivery summary only; never the recipient address.
+      // Log the provider message id only; never the recipient address.
       console.info(
         JSON.stringify({
           level: "info",
           event: "reset_email_sent",
-          messageId: result?.messageId ?? null,
-          delivered: Array.isArray(result?.delivered) ? result.delivered.length : null,
-          bounced: Array.isArray(result?.permanent_bounces) ? result.permanent_bounces.length : null
+          messageId: result?.messageId ?? null
         })
       );
       return;
