@@ -96,6 +96,18 @@ admin-assisted. `RETENTION_HOURS` defaults to 72 and must never exceed 72.
   script — conflicts with the offline/no-CDN policy), `@videojs/mux-data`, and `@videojs/google-analytics`.
 - CSP includes the `blob:` sources Video.js recommends (`media-src`, `img-src`, `worker-src`).
 
+## UI
+
+- **Keyboard shortcut sheet:** `Ctrl + \` (or the topbar **Shortcuts** button) opens a native `<dialog>`
+  grouped into _Site_ and _Video controls_ (the Video.js skin's own bindings). `Esc`, the Close button
+  or clicking outside closes it (`closedby="any"`, progressive enhancement). No custom focus trap —
+  the browser handles modality.
+- **Profile** (`/profile`): display name, recovery email (optional; stored unverified), change password
+  (requires the current password and signs out other sessions). Recovery: `/forgot` when
+  `RESEND_API_KEY` is set; otherwise an admin generates a one-time `/reset?token=…` link from `/admin`
+  (`POST /api/admin/users/:id/reset-link`, 30 min TTL, single use, shown once).
+- API: `GET/PATCH /api/auth/profile`, `POST /api/auth/password`.
+
 ## Notes / deviations
 
 - Added one D1 table, `auth_failures`, for login throttling and auth rate limits (ADR §7.2 permits

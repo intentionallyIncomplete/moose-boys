@@ -298,6 +298,41 @@ describe("ADR §14 — rooms, roles, playlist, playback", () => {
     ).toBe(2);
   });
 
+  it("admin reset link: admin-only, single-use, and the link resets the password", async () => {
+    const nonAdmin = await siteFetch("/api/admin/users/4/reset-link", {
+      method: "POST",
+      cookie: ownerCookie
+    });
+    expect(nonAdmin.status).toBe(403);
+    const missing = await siteFetch("/api/admin/users/999999/reset-link", {
+      method: "POST",
+      cookie: adminCookie
+    });
+    expect(missing.status).toBe(404);
+
+    const created = await siteFetch("/api/admin/users/4/reset-link", {
+      method: "POST",
+      cookie: adminCookie
+    });
+    expect(created.status).toBe(200);
+    const body = (await created.json()) as { url: string; expiresAt: number };
+    expect(body.url).toContain("/reset?token=");
+    expect(body.expiresAt).toBeGreaterThan(Date.now());
+    const token = new URL(body.url).searchParams.get("token") ?? "";
+    expect(token.length).toBeGreaterThan(20);
+
+    const reset = await siteFetch("/api/auth/reset", {
+      method: "POST",
+      body: { token, password: "resetviaadmin1" }
+    });
+    expect(reset.status).toBe(200);
+    const reuse = await siteFetch("/api/auth/reset", {
+      method: "POST",
+      body: { token, password: "resetviaadmin2" }
+    });
+    expect(reuse.status).toBe(400);
+  });
+
   it("room detail returns members, playlist and playback for members only", async () => {
     const res = await siteFetch("/api/rooms/roomx", { cookie: memberCookie });
     expect(res.status).toBe(200);

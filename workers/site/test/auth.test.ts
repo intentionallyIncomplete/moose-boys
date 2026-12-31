@@ -220,6 +220,146 @@ describe("ADR §14 — auth (register, login, sessions, reset)", () => {
     expect(login.status).toBe(200);
   });
 
+  it("profile: update display name and email, with validation and email uniqueness", async () => {
+    await seedInvite("invite-profile");
+    const reg = await siteFetch("/api/auth/register", {
+      method: "POST",
+      body: { username: "profileuser", password: PASSWORD, inviteCode: "invite-profile" }
+    });
+    expect(reg.status).toBe(201);
+    const cookie = extractSessionCookie(reg);
+
+    const initial = await siteFetch("/api/auth/profile", { cookie });
+    expect(initial.status).toBe(200);
+    const before = (await initial.json()) as { username: string; displayName: string; email: null };
+    expect(before.username).toBe("profileuser");
+    expect(before.email).toBeNull();
+
+    const nameUpdate = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { displayName: "  Display Person  " },
+      cookie
+    });
+    expect(nameUpdate.status).toBe(200);
+    expect(((await nameUpdate.json()) as { displayName: string }).displayName).toBe(
+      "Display Person"
+    );
+
+    const emailUpdate = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { email: "Profile@Example.com" },
+      cookie
+    });
+    expect(emailUpdate.status).toBe(200);
+    expect(((await emailUpdate.json()) as { email: string }).email).toBe("profile@example.com");
+    const me = await siteFetch("/api/auth/me", { cookie });
+    expect(((await me.json()) as { user: { displayName: string } }).user.displayName).toBe(
+      "Display Person"
+    );
+
+    await db
+      .prepare(
+        "INSERT INTO users (username, display_name, password_hash, password_salt, password_iters, role, email, created_at) VALUES ('emailowner', 'emailowner', 'x', 'x', 1, 'user', 'taken@example.com', ?)"
+      )
+      .bind(Date.now())
+      .run();
+    const taken = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { email: "taken@example.com" },
+      cookie
+    });
+    expect(taken.status).toBe(409);
+
+    const emptyName = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { displayName: "   " },
+      cookie
+    });
+    expect(emptyName.status).toBe(400);
+    const longName = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { displayName: "x".repeat(41) },
+      cookie
+    });
+    expect(longName.status).toBe(400);
+    const badEmail = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { email: "nope" },
+      cookie
+    });
+    expect(badEmail.status).toBe(400);
+
+    const cleared = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { email: "" },
+      cookie
+    });
+    expect(cleared.status).toBe(200);
+    expect(((await cleared.json()) as { email: null }).email).toBeNull();
+
+    const anon = await siteFetch("/api/auth/profile");
+    expect(anon.status).toBe(401);
+  });
+
+  it("change password: needs the current password, validates the new one, revokes other sessions", async () => {
+    await seedInvite("invite-pw");
+    const reg = await siteFetch("/api/auth/register", {
+      method: "POST",
+      body: { username: "pwuser", password: PASSWORD, inviteCode: "invite-pw" }
+    });
+    expect(reg.status).toBe(201);
+    const cookieA = extractSessionCookie(reg);
+    const secondLogin = await siteFetch("/api/auth/login", {
+      method: "POST",
+      body: { username: "pwuser", password: PASSWORD }
+    });
+    const cookieB = extractSessionCookie(secondLogin);
+    expect(cookieB).not.toBe("");
+
+    const wrongCurrent = await siteFetch("/api/auth/password", {
+      method: "POST",
+      body: { currentPassword: "not-the-password", newPassword: "newpassword1234" },
+      cookie: cookieA
+    });
+    expect(wrongCurrent.status).toBe(401);
+
+    const tooShort = await siteFetch("/api/auth/password", {
+      method: "POST",
+      body: { currentPassword: PASSWORD, newPassword: "short" },
+      cookie: cookieA
+    });
+    expect(tooShort.status).toBe(400);
+
+    const same = await siteFetch("/api/auth/password", {
+      method: "POST",
+      body: { currentPassword: PASSWORD, newPassword: PASSWORD },
+      cookie: cookieA
+    });
+    expect(same.status).toBe(400);
+
+    const changed = await siteFetch("/api/auth/password", {
+      method: "POST",
+      body: { currentPassword: PASSWORD, newPassword: "newpassword1234" },
+      cookie: cookieA
+    });
+    expect(changed.status).toBe(200);
+
+    // The other session is signed out; the session that made the change stays valid.
+    expect((await siteFetch("/api/auth/me", { cookie: cookieB })).status).toBe(401);
+    expect((await siteFetch("/api/auth/me", { cookie: cookieA })).status).toBe(200);
+
+    const oldLogin = await siteFetch("/api/auth/login", {
+      method: "POST",
+      body: { username: "pwuser", password: PASSWORD }
+    });
+    expect(oldLogin.status).toBe(401);
+    const newLogin = await siteFetch("/api/auth/login", {
+      method: "POST",
+      body: { username: "pwuser", password: "newpassword1234" }
+    });
+    expect(newLogin.status).toBe(200);
+  });
+
   it("security headers are set on API responses", async () => {
     const res = await siteFetch("/api/auth/me");
     expect(res.headers.get("Content-Security-Policy")).toContain("default-src 'self'");
