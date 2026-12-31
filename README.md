@@ -98,10 +98,18 @@ admin-assisted. `RETENTION_HOURS` defaults to 72 and must never exceed 72.
 
 ## UI
 
-- **Keyboard shortcut sheet:** `Ctrl + \` (or the topbar **Shortcuts** button) opens a native `<dialog>`
+- **Keyboard shortcut sheet:** `Ctrl + /` (or the topbar **Shortcuts** button) opens a native `<dialog>`
   grouped into _Site_ and _Video controls_ (the Video.js skin's own bindings). `Esc`, the Close button
   or clicking outside closes it (`closedby="any"`, progressive enhancement). No custom focus trap —
   the browser handles modality.
+- **Themes:** Dark (default) and Light, picked from the topbar select; stored per browser in
+  `localStorage` (`moose-boys-theme`), applied before first paint by `public/theme-init.js`.
+  Styling is split into `src/styles/` partials — `_tokens.scss` (fonts, radii, player surface),
+  `_themes.scss` (palette per `[data-theme]`), `_base.scss`, `_room.scss`, `_dialog.scss` — composed
+  by `app.scss`. Add a theme with one palette block in `_themes.scss` plus an entry in
+  `src/lib/themes.ts`. The Video.js skin is mapped onto the same tokens through its public
+  `--media-*` custom properties (accent, accent text, border, radius, focus ring, font); its chrome
+  stays dark in both themes, which Video.js documents for the video skins.
 - **Profile** (`/profile`): display name, recovery email (optional; stored unverified), change password
   (requires the current password and signs out other sessions). Recovery: `/forgot` when
   `RESEND_API_KEY` is set; otherwise an admin generates a one-time `/reset?token=…` link from `/admin`
