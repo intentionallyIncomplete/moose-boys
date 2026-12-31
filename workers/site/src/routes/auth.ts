@@ -445,12 +445,22 @@ async function sendResetEmail(env: Env, email: string, token: string): Promise<v
   try {
     // Preferred: Cloudflare Email Service binding (send_email in wrangler.jsonc).
     if (env.EMAIL) {
-      await env.EMAIL.send({
+      const result = await env.EMAIL.send({
         from: { name: "Moose Boys", email: `noreply@${host}` },
         to: email,
         subject,
         text
       });
+      // Log the delivery summary only; never the recipient address.
+      console.info(
+        JSON.stringify({
+          level: "info",
+          event: "reset_email_sent",
+          messageId: result?.messageId ?? null,
+          delivered: Array.isArray(result?.delivered) ? result.delivered.length : null,
+          bounced: Array.isArray(result?.permanent_bounces) ? result.permanent_bounces.length : null
+        })
+      );
       return;
     }
     // Fallback: Resend, only if an API key is configured.
