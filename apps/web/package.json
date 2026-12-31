@@ -4,11 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "themes": "node --disable-warning=ExperimentalWarning ../../scripts/build-themes.mjs",
+    "dev": "pnpm run themes && vite",
+    "build": "pnpm run themes && vite build",
     "preview": "vite preview",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run"
+    "test": "pnpm run themes && vitest run"
   },
   "dependencies": {
     "@moose-boys/shared": "workspace:*",
@@ -17,6 +18,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^6.0.0",
+    "@types/node": "^26.6.12",
     "sass": "^1.90.0",
     "svelte-check": "^4.0.0",
     "typescript": "^5.9.0",

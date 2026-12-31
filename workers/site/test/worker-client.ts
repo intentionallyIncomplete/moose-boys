@@ -17,6 +17,8 @@ export interface SiteFetchOptions {
   cookie?: string | null;
   headers?: Record<string, string>;
   origin?: string | null;
+  /** Override the Worker env (e.g. inject a fake EMAIL binding). */
+  env?: Env;
 }
 
 export function siteFetch(path: string, opts: SiteFetchOptions = {}): Promise<Response> {
@@ -35,7 +37,7 @@ export function siteFetch(path: string, opts: SiteFetchOptions = {}): Promise<Re
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined
     }),
-    testEnv
+    opts.env ?? testEnv
   );
 }
 

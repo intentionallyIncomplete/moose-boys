@@ -21,6 +21,7 @@
     "bindings": [{ "name": "ROOM_DO", "class_name": "RoomDO" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDO"] }],
+  "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "SITE_ORIGIN": "https://badmovies.party"
   },

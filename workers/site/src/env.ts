@@ -5,7 +5,9 @@ export interface Env {
   SITE_ORIGIN: string;
   SESSION_SECRET: string;
   CHAT_MASTER_KEY: string;
-  /** Optional: email-based password recovery is enabled only when this is set. */
+  /** Cloudflare Email Service binding (wrangler `send_email`). Used for password reset emails. */
+  EMAIL?: SendEmail;
+  /** Optional Resend fallback when the Cloudflare Email Service binding is not configured. */
   RESEND_API_KEY?: string;
   /** Test override for chat retention (hours). Defaults to RETENTION_HOURS (72); never > 72. */
   RETENTION_HOURS?: string;
