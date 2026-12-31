@@ -1,13 +1,13 @@
 /* Global stylesheet entry. Everything is composed from the partials in ./styles:
- *   tokens  — theme-independent primitives (fonts, radii, player surface)
- *   themes  — semantic palette per [data-theme] (add a theme here + in lib/themes.ts)
- *   base    — reset, buttons, form controls, cards, topbar, page shell
- *   room    — room layout, panels, Video.js player surface, chat, playlist, roster
- *   dialog  — native dialog / shortcut sheet, kbd chips, inline result strips
+ *   tokens   — theme-independent primitives (fonts, radii, player surface)
+ *   palettes — AUTO-GENERATED palette per [data-theme] from src/lib/themes.ts
+ *   base     — reset, buttons, form controls, cards, topbar, page shell
+ *   room     — room layout, panels, Video.js player surface, chat, playlist, roster
+ *   dialog   — native dialog / shortcut sheet, kbd chips, inline result strips
  * Components use these global classes; there are no component-level <style> blocks.
  */
 @use "./styles/tokens";
-@use "./styles/themes";
+@use "./styles/palettes";
 @use "./styles/base";
 @use "./styles/room";
 @use "./styles/dialog";

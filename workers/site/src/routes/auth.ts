@@ -116,11 +116,31 @@ async function handleGetProfile(request: Request, env: Env): Promise<Response> {
 async function handlePatchProfile(request: Request, env: Env): Promise<Response> {
   const auth = await getAuth(request, env);
   if (!auth) return json({ error: "Not authenticated." }, 401);
-  const body = await readJson<{ displayName?: unknown; email?: unknown }>(request);
+  const body = await readJson<{ username?: unknown; displayName?: unknown; email?: unknown }>(
+    request
+  );
   if (!body) return json({ error: "Invalid request body." }, 400);
 
   const updates: string[] = [];
   const values: unknown[] = [];
+
+  if (body.username !== undefined) {
+    if (typeof body.username !== "string") return json({ error: "Username must be text." }, 400);
+    const username = body.username.trim();
+    if (!isValidUsername(username)) {
+      return json({ error: "Username must be 3–20 characters: letters, digits, underscore." }, 400);
+    }
+    if (username.toLowerCase() !== auth.user.username.toLowerCase()) {
+      const taken = await env.DB.prepare(
+        "SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id <> ?"
+      )
+        .bind(username, auth.user.id)
+        .first();
+      if (taken) return json({ error: "That username is already taken." }, 409);
+      updates.push("username = ?");
+      values.push(username);
+    }
+  }
 
   if (body.displayName !== undefined) {
     if (typeof body.displayName !== "string")
@@ -417,26 +437,52 @@ async function handleForgot(request: Request, env: Env): Promise<Response> {
 }
 
 async function sendResetEmail(env: Env, email: string, token: string): Promise<void> {
-  if (!env.RESEND_API_KEY) return; // Email recovery disabled: admin-assisted reset only.
   const origin = env.SITE_ORIGIN;
+  const host = new URL(origin).hostname;
   const link = `${origin}/reset?token=${encodeURIComponent(token)}`;
+  const subject = "Reset your Moose Boys password";
+  const text = `Use this link within 30 minutes to reset your password:\n${link}\n\nIf you did not request this, ignore this email.`;
   try {
-    const host = new URL(origin).hostname;
-    await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.RESEND_API_KEY}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        from: `Moose Boys <noreply@${host}>`,
-        to: [email],
-        subject: "Reset your password",
-        text: `Use this link within 30 minutes to reset your password: ${link}\n\nIf you did not request this, ignore this email.`
+    // Preferred: Cloudflare Email Service binding (send_email in wrangler.jsonc).
+    if (env.EMAIL) {
+      await env.EMAIL.send({
+        from: { name: "Moose Boys", email: `noreply@${host}` },
+        to: email,
+        subject,
+        text
+      });
+      return;
+    }
+    // Fallback: Resend, only if an API key is configured.
+    if (env.RESEND_API_KEY) {
+      await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: `Moose Boys <noreply@${host}>`,
+          to: [email],
+          subject,
+          text
+        })
+      });
+    }
+  } catch (err) {
+    // Never log the recipient address. /forgot still returns 202 (no account enumeration).
+    const code =
+      err && typeof err === "object" && "code" in err
+        ? String((err as { code: unknown }).code)
+        : null;
+    console.warn(
+      JSON.stringify({
+        level: "warn",
+        event: "reset_email_failed",
+        code,
+        error: err instanceof Error ? err.message : "unknown"
       })
-    });
-  } catch {
-    // Swallow: the endpoint always returns 202.
+    );
   }
 }
 

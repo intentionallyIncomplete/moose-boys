@@ -7,6 +7,7 @@
 
   let profile = $state<Profile | null>(null);
   let loadError = $state("");
+  let username = $state("");
   let displayName = $state("");
   let email = $state("");
   let profileMsg = $state("");
@@ -24,6 +25,7 @@
     try {
       const p = await api<Profile>("/api/auth/profile");
       profile = p;
+      username = p.username;
       displayName = p.displayName;
       email = p.email ?? "";
     } catch (err) {
@@ -39,9 +41,10 @@
     try {
       const p = await api<Profile>("/api/auth/profile", {
         method: "PATCH",
-        body: { displayName, email }
+        body: { username, displayName, email }
       });
       profile = p;
+      username = p.username;
       displayName = p.displayName;
       email = p.email ?? "";
       profileMsg = "Saved.";
@@ -91,13 +94,17 @@
       </p>
       <form onsubmit={saveProfile}>
         <div class="field">
+          <label for="profile-username">Username (used to log in)</label>
+          <input id="profile-username" bind:value={username} maxlength="20" required minlength="3" autocomplete="username" />
+        </div>
+        <div class="field">
           <label for="profile-name">Display name</label>
           <input id="profile-name" bind:value={displayName} maxlength="40" required autocomplete="nickname" />
         </div>
         <div class="field">
           <label for="profile-email">Recovery email (optional)</label>
           <input id="profile-email" type="email" bind:value={email} autocomplete="email" />
-          <span class="notice">Used only for password recovery when email recovery is enabled.</span>
+          <span class="notice">Password reset links are emailed here. Without one, an admin must issue a reset link.</span>
         </div>
         {#if profileErr}<p class="error">{profileErr}</p>{/if}
         {#if profileMsg}<p class="notice">{profileMsg}</p>{/if}
@@ -129,9 +136,9 @@
     <div class="card" style="max-width: 460px; margin-top: 16px;">
       <h3 style="margin-top: 0;">Lost your password?</h3>
       <p class="notice" style="margin-top: 0;">
-        Try <a href="/forgot" onclick={(e) => { e.preventDefault(); navigate("/forgot"); }}>Forgot password</a> if
-        email recovery is enabled. Otherwise ask an admin to generate a one-time reset link for
-        you from the Admin page.
+        <a href="/forgot" onclick={(e) => { e.preventDefault(); navigate("/forgot"); }}>Forgot password</a> emails a
+        reset link to your recovery email. If no email arrives, ask an admin to generate a one-time
+        reset link from the Admin page.
       </p>
     </div>
   {:else}

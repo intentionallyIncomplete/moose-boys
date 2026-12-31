@@ -104,15 +104,20 @@ admin-assisted. `RETENTION_HOURS` defaults to 72 and must never exceed 72.
   the browser handles modality.
 - **Themes:** Dark (default) and Light, picked from the topbar select; stored per browser in
   `localStorage` (`moose-boys-theme`), applied before first paint by `public/theme-init.js`.
+  `src/lib/themes.ts` is the **single source of truth** (`THEMES`: id, label, colorScheme,
+  palette). `pnpm run themes` — run automatically by apps/web `dev`, `build` and `test` — generates
+  `src/styles/_palettes.scss` (the `[data-theme]` blocks) and `public/theme-init.js` (allowed ids).
+  **Adding a theme = one entry in `THEMES`**; a test fails if the generated SCSS drifts.
   Styling is split into `src/styles/` partials — `_tokens.scss` (fonts, radii, player surface),
-  `_themes.scss` (palette per `[data-theme]`), `_base.scss`, `_room.scss`, `_dialog.scss` — composed
-  by `app.scss`. Add a theme with one palette block in `_themes.scss` plus an entry in
-  `src/lib/themes.ts`. The Video.js skin is mapped onto the same tokens through its public
-  `--media-*` custom properties (accent, accent text, border, radius, focus ring, font); its chrome
-  stays dark in both themes, which Video.js documents for the video skins.
-- **Profile** (`/profile`): display name, recovery email (optional; stored unverified), change password
-  (requires the current password and signs out other sessions). Recovery: `/forgot` when
-  `RESEND_API_KEY` is set; otherwise an admin generates a one-time `/reset?token=…` link from `/admin`
+  `_palettes.scss` (generated), `_base.scss`, `_room.scss`, `_dialog.scss` — composed by `app.scss`.
+  The Video.js skin is mapped onto the same tokens through its public `--media-*` custom properties
+  (accent, accent text, border, radius, focus ring, font); its chrome stays dark in both themes,
+  which Video.js documents for the video skins.
+- **Profile** (`/profile`): username (used to log in; 3–20 chars, unique, changeable), display name,
+  recovery email (optional), change password (requires the current password and signs out other
+  sessions). Recovery: `/forgot` emails a reset link through the Cloudflare Email Service binding
+  (`send_email` → `EMAIL`, from `noreply@<site host>`; Resend is a fallback if `RESEND_API_KEY` is
+  set), or an admin generates a one-time `/reset?token=…` link from `/admin`
   (`POST /api/admin/users/:id/reset-link`, 30 min TTL, single use, shown once).
 - API: `GET/PATCH /api/auth/profile`, `POST /api/auth/password`.
 

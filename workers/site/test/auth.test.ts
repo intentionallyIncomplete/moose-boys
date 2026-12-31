@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { sha256Hex } from "../src/crypto/encoding";
 import { hashPassword } from "../src/crypto/password";
+import type { Env } from "../src/env";
 import { extractSessionCookie, siteFetch, testEnv } from "./worker-client";
 
 const db = (env as unknown as { DB: D1Database }).DB;
@@ -358,6 +359,131 @@ describe("ADR §14 — auth (register, login, sessions, reset)", () => {
       body: { username: "pwuser", password: "newpassword1234" }
     });
     expect(newLogin.status).toBe(200);
+  });
+
+  it("profile: username can be changed; validation and uniqueness are enforced and login uses the new name", async () => {
+    await seedInvite("invite-rename");
+    const reg = await siteFetch("/api/auth/register", {
+      method: "POST",
+      body: { username: "renameuser", password: PASSWORD, inviteCode: "invite-rename" }
+    });
+    expect(reg.status).toBe(201);
+    const cookie = extractSessionCookie(reg);
+
+    const renamed = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { username: "renamed_user" },
+      cookie
+    });
+    expect(renamed.status).toBe(200);
+    expect(((await renamed.json()) as { username: string }).username).toBe("renamed_user");
+
+    const invalid = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { username: "bad name!" },
+      cookie
+    });
+    expect(invalid.status).toBe(400);
+    const taken = await siteFetch("/api/auth/profile", {
+      method: "PATCH",
+      body: { username: "Existing" },
+      cookie
+    });
+    expect(taken.status).toBe(409);
+
+    const oldLogin = await siteFetch("/api/auth/login", {
+      method: "POST",
+      body: { username: "renameuser", password: PASSWORD }
+    });
+    expect(oldLogin.status).toBe(401);
+    const newLogin = await siteFetch("/api/auth/login", {
+      method: "POST",
+      body: { username: "renamed_user", password: PASSWORD }
+    });
+    expect(newLogin.status).toBe(200);
+    const me = await siteFetch("/api/auth/me", { cookie });
+    expect(((await me.json()) as { user: { username: string } }).user.username).toBe(
+      "renamed_user"
+    );
+  });
+
+  it("forgot sends a reset link through the EMAIL binding and the link resets the password", async () => {
+    await seedInvite("invite-email");
+    const reg = await siteFetch("/api/auth/register", {
+      method: "POST",
+      body: {
+        username: "emailuser",
+        password: PASSWORD,
+        inviteCode: "invite-email",
+        email: "emailuser@example.com"
+      }
+    });
+    expect(reg.status).toBe(201);
+
+    const sent: { from: unknown; to: unknown; subject?: string; text?: string }[] = [];
+    const emailEnv = {
+      ...testEnv,
+      EMAIL: {
+        send: async (msg: { from: unknown; to: unknown; subject?: string; text?: string }) => {
+          sent.push(msg);
+          return { messageId: "test-message" };
+        }
+      }
+    } as unknown as Env;
+    const forgot = await siteFetch("/api/auth/forgot", {
+      method: "POST",
+      body: { email: "emailuser@example.com" },
+      env: emailEnv
+    });
+    expect(forgot.status).toBe(202);
+    expect(sent.length).toBe(1);
+    expect(sent[0]?.to).toBe("emailuser@example.com");
+    expect(sent[0]?.from).toEqual({ name: "Moose Boys", email: "noreply@badmovies.party" });
+    const linkMatch = /https:\/\/badmovies\.party\/reset\?token=([A-Za-z0-9_-]+)/.exec(
+      sent[0]?.text ?? ""
+    );
+    expect(linkMatch).not.toBeNull();
+    const reset = await siteFetch("/api/auth/reset", {
+      method: "POST",
+      body: { token: linkMatch?.[1], password: "emailedreset123" }
+    });
+    expect(reset.status).toBe(200);
+    const login = await siteFetch("/api/auth/login", {
+      method: "POST",
+      body: { username: "emailuser", password: "emailedreset123" }
+    });
+    expect(login.status).toBe(200);
+  });
+
+  it("a failed email send still returns 202 and logs the provider code without the address", async () => {
+    const failingEnv = {
+      ...testEnv,
+      EMAIL: {
+        send: async () => {
+          throw Object.assign(new Error("recipient plan restricted"), {
+            code: "E_RECIPIENT_PLAN_RESTRICTED"
+          });
+        }
+      }
+    } as unknown as Env;
+    const warnings: string[] = [];
+    const spy = vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+      warnings.push(args.map(String).join(" "));
+    });
+    try {
+      const res = await siteFetch("/api/auth/forgot", {
+        method: "POST",
+        body: { email: "emailuser@example.com" },
+        env: failingEnv
+      });
+      expect(res.status).toBe(202);
+    } finally {
+      spy.mockRestore();
+    }
+    const logs = warnings.join("\n");
+    expect(logs).toContain("reset_email_failed");
+    expect(logs).toContain("E_RECIPIENT_PLAN_RESTRICTED");
+    expect(logs).not.toContain("emailuser@example.com");
   });
 
   it("security headers are set on API responses", async () => {
